@@ -109,3 +109,41 @@ To clear a name instead, use `it.setName(null)`.
 # Prompt 4
 > [!NOTE]
 > construct the new name by replacing "ROI" in the old name with "Checked"
+
+```groovy
+// Set the class of the currently selected annotation(s) in QuPath,
+// but only for those whose current class is "ROI".
+// The name is updated by replacing "ROI" with "Checked".
+
+def oldClassName = "ROI"
+def newClassName = "Tumor"   // change to the class you want
+
+def oldClass = getPathClass(oldClassName)
+def newClass = getPathClass(newClassName)
+
+def toUpdate = getSelectedObjects().findAll {
+    it.isAnnotation() && it.getPathClass() == oldClass
+}
+
+if (toUpdate.isEmpty()) {
+    println "No selected annotations with class '${oldClassName}'"
+    return
+}
+
+toUpdate.each {
+    it.setPathClass(newClass)
+    def oldName = it.getName()
+    if (oldName != null)
+        it.setName(oldName.replace("ROI", "Checked"))
+}
+
+fireHierarchyUpdate()
+println "Updated ${toUpdate.size()} annotation(s) from '${oldClassName}' to '${newClassName}'"
+```
+
+Each annotation's name is now built from its old name, so "ROI 1" becomes "Checked 1".
+
+- **Unnamed annotations:** these have a `null` name, so the script skips renaming them (the class is still changed).
+- **Names without "ROI":** these are left unchanged.
+- **Case and multiple matches:** `replace` is case-sensitive and replaces every occurrence of "ROI" in the name. For a case-insensitive match, use `oldName.replaceAll("(?i)ROI", "Checked")` instead.
+
