@@ -1,7 +1,6 @@
-<span style="color: green;">
-write a groovy script to set the class of the currently selected annotation in qupath
-</span>
-
+# Prompt 1
+> [!NOTE]
+> write a groovy script to set the class of the currently selected annotation in qupath
 
 ```groovy
 // Set the class of the currently selected annotation(s) in QuPath
@@ -28,10 +27,9 @@ Run it from **Automate â†’ Script editor** with an annotation selected.
 - **Multiple selections:** the script handles them and ignores any selected objects that aren't annotations (e.g. detections).
 - **Single selection only:** if you only want the main selected object, replace the selection logic with `def annotation = getSelectedObject()` and call `annotation.setPathClass(pathClass)` on it.
 
-<span style="color: green;">
-update this script to set class only for annotations whose old class was "ROI"
-</span>
-
+# Prompt 2
+> [!NOTE]
+> update this script to set class only for annotations whose old class was "ROI"
 
 ```groovy
 // Set the class of the currently selected annotation(s) in QuPath,
@@ -62,10 +60,9 @@ The only real change is the filter: an annotation is updated only if it is selec
 
 To apply this to all "ROI" annotations in the image rather than just the selected ones, replace `getSelectedObjects()` with `getAnnotationObjects()`.
 
-<span style="color: green;">
-add code to change the name of the annotation too
-</span>
-
+# Prompt 3
+> [!NOTE]
+> add code to change the name of the annotation too
 
 ```groovy
 // Set the class and name of the currently selected annotation(s) in QuPath,
@@ -109,7 +106,6 @@ toUpdate.eachWithIndex { annotation, i ->
 
 To clear a name instead, use `it.setName(null)`.
 
-<span style="color: green;">
-construct the new name by replacing "ROI" in the old name with "Checked"
-</span>
-
+# Prompt 4
+> [!NOTE]
+> construct the new name by replacing "ROI" in the old name with "Checked"
