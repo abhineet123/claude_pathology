@@ -1367,3 +1367,418 @@ public class CycleCellClassExtension implements QuPathExtension {
 
 In densely packed tissue there may be little empty space to grab. Holding the spacebar while dragging should still pan from anywhere, as it does with QuPath's drawing tools.
 
+# Prompt 8
+> [!NOTE]
+> modify the extension to change cell class to a couple of specific classes if the user is holding control or shift when double clicking on the cell
+
+Holding Ctrl or Shift while double-clicking a cell now assigns a fixed class instead of cycling. I haven't compiled or run this version; the whole file is below.
+
+- **Choosing the classes:** two new items in the *Extensions* menu, *Set class for Ctrl+double-click...* and *Set class for Shift+double-click...*, each take one class name. `None` means unclassified, and both are saved in QuPath's preferences like the cycle list.
+- **Modifier with no class set:** the double-click cycles as normal.
+- **Name that matches no QuPath class:** you get a warning when you confirm the dialog, and the modified double-click does nothing.
+- **Both keys held:** Ctrl wins.
+- **macOS:** the "Ctrl" action uses Cmd there, because Ctrl+click on a Mac is a right-click and would open QuPath's context menu. On Windows and Linux it is Ctrl.
+
+```java
+package io.github.yourname.qupath.cyclecell;
+
+import java.awt.geom.Point2D;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyObjectProperty;
+import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
+import javafx.beans.property.StringProperty;
+import javafx.event.EventHandler;
+import javafx.event.EventType;
+import javafx.scene.Node;
+import javafx.scene.control.Alert;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.TextInputDialog;
+import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelWriter;
+import javafx.scene.image.WritableImage;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.paint.Color;
+
+import qupath.lib.gui.QuPathGUI;
+import qupath.lib.gui.extensions.QuPathExtension;
+import qupath.lib.gui.prefs.PathPrefs;
+import qupath.lib.gui.viewer.QuPathViewer;
+import qupath.lib.gui.viewer.tools.PathTool;
+import qupath.lib.objects.PathObject;
+import qupath.lib.objects.PathObjectTools;
+import qupath.lib.objects.classes.PathClass;
+import qupath.lib.objects.hierarchy.PathObjectHierarchy;
+
+public class CycleCellClassExtension implements QuPathExtension {
+
+    private static final String TAG = "[CycleCellClass] ";
+
+    /** Name the user types to mean "unclassified". */
+    private static final String NONE_KEYWORD = "None";
+
+    /** Comma-separated class names chosen by the user; empty = all classes. */
+    private static final StringProperty classList =
+            PathPrefs.createPersistentPreference("cycleCellClass.classList", "");
+
+    /** Class assigned on Ctrl (Cmd on macOS) + double-click; empty = not set. */
+    private static final StringProperty ctrlClassName =
+            PathPrefs.createPersistentPreference("cycleCellClass.ctrlClass", "");
+
+    /** Class assigned on Shift + double-click; empty = not set. */
+    private static final StringProperty shiftClassName =
+            PathPrefs.createPersistentPreference("cycleCellClass.shiftClass", "");
+
+    private boolean installed = false;
+    private QuPathGUI qupath;
+
+    /** Image point under the cursor when a pan began; null when not panning. */
+    private Point2D panAnchor;
+    private QuPathViewer panViewer;
+
+    @Override
+    public String getName() {
+        System.out.println(TAG + "getName() called");
+        return "Cycle cell class";
+    }
+
+    @Override
+    public String getDescription() {
+        System.out.println(TAG + "getDescription() called");
+        return "Adds a toolbar tool: double-click a cell to cycle its classification, "
+                + "or hold Ctrl/Shift to assign a fixed class";
+    }
+
+    @Override
+    public void installExtension(QuPathGUI qupath) {
+        if (installed) {
+            System.out.println(TAG + "installExtension skipped: already installed");
+            return;
+        }
+        installed = true;
+        this.qupath = qupath;
+
+        PathTool tool = new CycleClassTool();
+        Platform.runLater(() -> {
+            // null = no keyboard shortcut
+            qupath.getToolManager().installTool(tool, null);
+
+            MenuItem listItem = new MenuItem("Set classes for cycle tool...");
+            listItem.setOnAction(e -> showClassListDialog());
+
+            MenuItem ctrlItem = new MenuItem("Set class for Ctrl+double-click...");
+            ctrlItem.setOnAction(e -> showSingleClassDialog("Ctrl (Cmd on macOS)", ctrlClassName));
+
+            MenuItem shiftItem = new MenuItem("Set class for Shift+double-click...");
+            shiftItem.setOnAction(e -> showSingleClassDialog("Shift", shiftClassName));
+
+            qupath.getMenu("Extensions", true).getItems().addAll(listItem, ctrlItem, shiftItem);
+        });
+    }
+
+    // ---------------------------------------------------------------
+    // User settings
+    // ---------------------------------------------------------------
+
+    private void showClassListDialog() {
+        TextInputDialog dialog = new TextInputDialog(classList.get());
+        dialog.initOwner(qupath.getStage());
+        dialog.setTitle("Cycle cell class");
+        dialog.setHeaderText(
+                "Classes to cycle through, in order, separated by commas.\n"
+                + "Use \"" + NONE_KEYWORD + "\" for unclassified. Leave empty to cycle through all classes.");
+        dialog.setContentText("Classes:");
+        dialog.getEditor().setPrefColumnCount(40);
+
+        dialog.showAndWait().ifPresent(text -> {
+            classList.set(text.trim());
+
+            List<String> unknown = parseNames(text).stream()
+                    .filter(name -> !name.equalsIgnoreCase(NONE_KEYWORD))
+                    .filter(name -> findClass(name) == null)
+                    .toList();
+            if (!unknown.isEmpty())
+                showWarning("These names don't match any class in QuPath's class list and will be skipped:\n"
+                        + String.join(", ", unknown));
+        });
+    }
+
+    private void showSingleClassDialog(String modifier, StringProperty property) {
+        TextInputDialog dialog = new TextInputDialog(property.get());
+        dialog.initOwner(qupath.getStage());
+        dialog.setTitle("Cycle cell class");
+        dialog.setHeaderText(
+                "Class to assign when you hold " + modifier + " and double-click a cell.\n"
+                + "Use \"" + NONE_KEYWORD + "\" for unclassified. Leave empty to turn this off.");
+        dialog.setContentText("Class:");
+        dialog.getEditor().setPrefColumnCount(40);
+
+        dialog.showAndWait().ifPresent(text -> {
+            String name = text.trim();
+            property.set(name);
+            if (!name.isEmpty() && !name.equalsIgnoreCase(NONE_KEYWORD) && findClass(name) == null)
+                showWarning("\"" + name + "\" doesn't match any class in QuPath's class list.\n"
+                        + "Double-clicks with " + modifier + " held will do nothing until it does.");
+        });
+    }
+
+    private void showWarning(String message) {
+        Alert alert = new Alert(Alert.AlertType.WARNING, message);
+        alert.initOwner(qupath.getStage());
+        alert.setHeaderText(null);
+        alert.showAndWait();
+    }
+
+    private static List<String> parseNames(String text) {
+        List<String> names = new ArrayList<>();
+        if (text != null) {
+            for (String part : text.split(",")) {
+                String name = part.trim();
+                if (!name.isEmpty())
+                    names.add(name);
+            }
+        }
+        System.out.println(TAG + "class names in user list: " + names);
+        return names;
+    }
+
+    /** Look a name up in QuPath's class list; null if there is no exact match. */
+    private PathClass findClass(String name) {
+        PathClass match = qupath.getAvailablePathClasses().stream()
+                .filter(pc -> pc != null && pc != PathClass.NULL_CLASS && pc.toString().equals(name))
+                .findFirst()
+                .orElse(null);
+        System.out.println(TAG + "class name '" + name + "': " + (match == null ? "no match" : "found"));
+        return match;
+    }
+
+    /** Classes to step through, in order. A null entry means unclassified. */
+    private List<PathClass> buildCycle() {
+        List<String> names = parseNames(classList.get());
+        List<PathClass> cycle = new ArrayList<>();
+
+        if (names.isEmpty()) {
+            // No user list: unclassified -> every QuPath class
+            cycle.add(null);
+            for (PathClass pathClass : qupath.getAvailablePathClasses()) {
+                if (pathClass != null && pathClass != PathClass.NULL_CLASS)
+                    cycle.add(pathClass);
+            }
+        } else {
+            for (String name : names) {
+                boolean isNone = name.equalsIgnoreCase(NONE_KEYWORD);
+                PathClass pathClass = isNone ? null : findClass(name);
+                boolean valid = isNone || pathClass != null;
+                if (valid && !cycle.contains(pathClass))
+                    cycle.add(pathClass);
+            }
+        }
+        System.out.println(TAG + "cycle order (null = unclassified): " + cycle);
+        return cycle;
+    }
+
+    // ---------------------------------------------------------------
+    // Toolbar tool
+    // ---------------------------------------------------------------
+
+    /**
+     * QuPath calls registerTool when the tool is selected
+     * and deregisterTool when another tool takes over.
+     */
+    private class CycleClassTool implements PathTool {
+
+        private final ReadOnlyStringWrapper name = new ReadOnlyStringWrapper("Cycle cell class");
+        private final ReadOnlyObjectWrapper<Node> icon = new ReadOnlyObjectWrapper<>(createIcon());
+        private final Map<QuPathViewer, EventHandler<MouseEvent>> handlers = new HashMap<>();
+
+        @Override
+        public void registerTool(QuPathViewer viewer) {
+            System.out.println(TAG + "tool activated for a viewer");
+            EventHandler<MouseEvent> handler = e -> {
+                EventType<? extends MouseEvent> type = e.getEventType();
+                if (type == MouseEvent.MOUSE_PRESSED)
+                    handlePress(viewer, e);
+                else if (type == MouseEvent.MOUSE_DRAGGED)
+                    handleDrag(viewer, e);
+                else if (type == MouseEvent.MOUSE_RELEASED)
+                    stopPanning();
+            };
+            EventHandler<MouseEvent> previous = handlers.put(viewer, handler);
+            if (previous != null)
+                viewer.getView().removeEventHandler(MouseEvent.ANY, previous);
+            viewer.getView().addEventHandler(MouseEvent.ANY, handler);
+        }
+
+        @Override
+        public void deregisterTool(QuPathViewer viewer) {
+            System.out.println(TAG + "tool deactivated for a viewer");
+            stopPanning();
+            EventHandler<MouseEvent> handler = handlers.remove(viewer);
+            if (handler != null)
+                viewer.getView().removeEventHandler(MouseEvent.ANY, handler);
+        }
+
+        @Override
+        public ReadOnlyStringProperty nameProperty() {
+            System.out.println(TAG + "nameProperty() called");
+            return name.getReadOnlyProperty();
+        }
+
+        @Override
+        public ReadOnlyObjectProperty<Node> iconProperty() {
+            System.out.println(TAG + "iconProperty() called");
+            return icon.getReadOnlyProperty();
+        }
+    }
+
+    private static Node createIcon() {
+        int size = QuPathGUI.TOOLBAR_ICON_SIZE;
+        double radius = size * 0.22;
+        double[][] centres = {{0.50, 0.28}, {0.27, 0.70}, {0.73, 0.70}};
+        Color[] colours = {Color.rgb(200, 0, 0), Color.rgb(0, 160, 0), Color.rgb(0, 0, 200)};
+
+        // Draw three anti-aliased dots straight into an image
+        WritableImage image = new WritableImage(size, size);
+        PixelWriter writer = image.getPixelWriter();
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                for (int i = 0; i < centres.length; i++) {
+                    double dx = x + 0.5 - centres[i][0] * size;
+                    double dy = y + 0.5 - centres[i][1] * size;
+                    double coverage = Math.max(0, Math.min(1, radius + 0.5 - Math.sqrt(dx * dx + dy * dy)));
+                    if (coverage > 0) {
+                        Color c = colours[i];
+                        writer.setColor(x, y, new Color(c.getRed(), c.getGreen(), c.getBlue(), coverage));
+                    }
+                }
+            }
+        }
+
+        System.out.println(TAG + "toolbar icon created");
+        return new ImageView(image);
+    }
+
+    // ---------------------------------------------------------------
+    // Mouse handling
+    // ---------------------------------------------------------------
+
+    private void stopPanning() {
+        panAnchor = null;
+        panViewer = null;
+    }
+
+    private void handleDrag(QuPathViewer viewer, MouseEvent e) {
+        if (panAnchor != null && panViewer == viewer) {
+            // Shift the view so the image point pressed on stays under the cursor
+            Point2D p = viewer.componentPointToImagePoint(e.getX(), e.getY(), null, false);
+            viewer.setCenterPixelLocation(
+                    viewer.getCenterPixelX() + panAnchor.getX() - p.getX(),
+                    viewer.getCenterPixelY() + panAnchor.getY() - p.getY());
+        }
+    }
+
+    private void handlePress(QuPathViewer viewer, MouseEvent e) {
+        stopPanning();
+
+        if (e.getButton() != MouseButton.PRIMARY) {
+            System.out.println(TAG + "ignored: button was " + e.getButton() + ", not PRIMARY");
+            return;
+        }
+
+        PathObjectHierarchy hierarchy = viewer.getHierarchy();
+        if (hierarchy == null) {
+            System.out.println(TAG + "ignored: no image (hierarchy) in this viewer");
+            return;
+        }
+
+        Point2D p = viewer.componentPointToImagePoint(e.getX(), e.getY(), null, false);
+        double x = p.getX();
+        double y = p.getY();
+
+        // Hidden detections count as "no cell here".
+        // If cells overlap at this point, take the smallest one.
+        boolean detectionsShown = viewer.getOverlayOptions().getShowDetections();
+        PathObject cell = null;
+        if (detectionsShown) {
+            cell = PathObjectTools.getObjectsForLocation(
+                            hierarchy, x, y, viewer.getZPosition(), viewer.getTPosition(), 0)
+                    .stream()
+                    .filter(PathObject::isCell)
+                    .filter(o -> o.hasROI() && o.getROI().contains(x, y))
+                    .min(Comparator.comparingDouble(o -> o.getROI().getArea()))
+                    .orElse(null);
+        }
+
+        if (cell == null) {
+            // Not on a cell: a drag from here pans the image
+            panAnchor = p;
+            panViewer = viewer;
+            System.out.println(TAG + "no cell at image position x=" + x + ", y=" + y
+                    + ", z=" + viewer.getZPosition() + ", t=" + viewer.getTPosition()
+                    + (detectionsShown ? "" : " (detections are hidden)")
+                    + ": dragging will pan");
+            return;
+        }
+
+        if (e.getClickCount() < 2) {
+            System.out.println(TAG + "ignored: on a cell, but click count is " + e.getClickCount()
+                    + ", need a double-click");
+            return;
+        }
+
+        // Click counts run 2, 3, 4... during rapid clicking; act on each completed double-click
+        if (e.getClickCount() % 2 != 0) {
+            System.out.println(TAG + "ignored: click count is " + e.getClickCount()
+                    + " (odd), waiting for the next click to complete a double-click");
+            return;
+        }
+
+        // Ctrl (Cmd on macOS) or Shift held: use the fixed class for that key, if one is set
+        String modifier = null;
+        String fixedName = "";
+        if (e.isShortcutDown()) {
+            modifier = "Ctrl/Cmd";
+            fixedName = ctrlClassName.get();
+        } else if (e.isShiftDown()) {
+            modifier = "Shift";
+            fixedName = shiftClassName.get();
+        }
+        fixedName = fixedName == null ? "" : fixedName.trim();
+
+        PathClass newClass;
+        if (!fixedName.isEmpty()) {
+            boolean isNone = fixedName.equalsIgnoreCase(NONE_KEYWORD);
+            newClass = isNone ? null : findClass(fixedName);
+            if (!isNone && newClass == null) {
+                System.out.println(TAG + "ignored: " + modifier + " class '" + fixedName
+                        + "' doesn't match a QuPath class");
+                return;
+            }
+        } else {
+            if (modifier != null)
+                System.out.println(TAG + modifier + " held, but no class is set for it: cycling normally");
+
+            List<PathClass> cycle = buildCycle();
+            if (cycle.isEmpty()) {
+                System.out.println(TAG + "ignored: none of the names in your class list match a QuPath class");
+                return;
+            }
+            newClass = cycle.get((cycle.indexOf(cell.getPathClass()) + 1) % cycle.size());
+        }
+
+        cell.setPathClass(newClass);
+        hierarchy.fireObjectClassificationsChangedEvent(this, List.of(cell));
+    }
+}
+```
+
+The fixed classes don't have to be in your cycle list. A cell given a class outside the list moves to the list's first entry on its next plain double-click.
+
