@@ -8,10 +8,10 @@ With only three classes, pure composition indices saturate quickly, so it helps 
 
 Let p_i be the fraction of cells in class i (tumor, stroma, immune).
 
-- **Shannon entropy:** H = âˆ’Î£ p_i ln p_i. It ranges from 0 (one class only) to ln 3 â‰ˆ 1.10 (equal thirds).
-- **Pielou evenness:** J = H / ln 3. This rescales entropy to 0â€“1, which is easier to compare across ROIs.
-- **Simpson / Gini-Simpson:** D = Î£ p_iÂ², and 1 âˆ’ D is the probability that two randomly drawn cells differ in class. It is less sensitive to rare classes than Shannon.
-- **Inverse Simpson and Hill numbers:** 1/D, or more generally (Î£ p_i^q)^(1/(1âˆ’q)), gives an "effective number of cell types" between 1 and 3.
+- **Shannon entropy:** H = −Σ p_i ln p_i. It ranges from 0 (one class only) to ln 3 ≈ 1.10 (equal thirds).
+- **Pielou evenness:** J = H / ln 3. This rescales entropy to 0–1, which is easier to compare across ROIs.
+- **Simpson / Gini-Simpson:** D = Σ p_i², and 1 − D is the probability that two randomly drawn cells differ in class. It is less sensitive to rare classes than Shannon.
+- **Inverse Simpson and Hill numbers:** 1/D, or more generally (Σ p_i^q)^(1/(1−q)), gives an "effective number of cell types" between 1 and 3.
 - **Simple ratios:** for example immune/tumor or tumor/stroma ratio. These are not diversity measures as such, but are often more interpretable with three classes.
 
 Two ROIs can have identical values on these while looking completely different, for example fully intermixed versus three segregated blocks.
@@ -24,10 +24,10 @@ Two ROIs can have identical values on these while looking completely different, 
 
 ## 3. Pairwise co-localization measures
 
-- **Morisita-Horn index:** measures the overlap of two classes' tile-count distributions, from 0 (segregated) to 1 (co-distributed). It is widely used for tumorâ€“immune co-localization.
+- **Morisita-Horn index:** measures the overlap of two classes' tile-count distributions, from 0 (segregated) to 1 (co-distributed). It is widely used for tumor–immune co-localization.
 - **Cross-type Ripley's K / L or pair correlation function:** tests whether class B is enriched or depleted around class A at distance r, compared with spatial randomness.
 - **Cross nearest-neighbor G-function:** the distribution of distances from each tumor cell to its nearest immune cell, often summarized as an area under the curve.
-- **Mixing score:** the number of tumorâ€“immune interactions within a radius divided by the number of immuneâ€“immune interactions.
+- **Mixing score:** the number of tumor–immune interactions within a radius divided by the number of immune–immune interactions.
 
 ## 4. Graph-based measures
 
@@ -40,17 +40,17 @@ Build a cell graph (Delaunay triangulation, k-NN, or radius graph), then compute
 ## 5. Spatial entropy and weighted diversity
 
 - **Leibovici / Altieri spatial entropy:** entropy of class co-occurrences at given distances, which separates the compositional part from the spatial part.
-- **Rao's quadratic entropy:** Î£ d_ij p_i p_j, which weights diversity by a dissimilarity between classes that you define.
+- **Rao's quadratic entropy:** Σ d_ij p_i p_j, which weights diversity by a dissimilarity between classes that you define.
 
 ## Practical considerations
 
-- **Scale:** tile size and radius r change the results, so report several scales or choose a biologically motivated one (e.g. 20â€“50 Âµm for cellâ€“cell interaction).
+- **Scale:** tile size and radius r change the results, so report several scales or choose a biologically motivated one (e.g. 20–50 µm for cell–cell interaction).
 - **Minimum counts:** indices are unstable in tiles with few cells, so set a threshold.
 - **Density:** ROIs with different cell densities are not directly comparable on distance-based measures; k-NN or permutation nulls help.
 - **Edge effects:** apply edge correction for Ripley-type statistics.
 - **Classification error:** misclassified cells inflate apparent diversity, especially in neighborhood-level measures.
 
-A reasonable minimal set is Shannon evenness for composition, beta diversity or neighborhood entropy for spatial heterogeneity, and Morisita-Horn or cross-K for specific pairs such as tumorâ€“immune.
+A reasonable minimal set is Shannon evenness for composition, beta diversity or neighborhood entropy for spatial heterogeneity, and Morisita-Horn or cross-K for specific pairs such as tumor–immune.
 
 # Prompt 2
 > [!NOTE]
